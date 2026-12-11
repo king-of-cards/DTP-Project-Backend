@@ -1,0 +1,15 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlmodel>=0.0.22
+pymysql>=1.1
+cryptography>=43
+python-dotenv>=1.0
+python-multipart>=0.0.12
+email-validator>=2.2
+bcrypt>=4.2
+PyJWT>=2.9
+tzdata>=2024.1
+# Card checking: AI API (Gemini via its OpenAI-style API), images and PDF pages
+openai>=1.40
+pillow>=10.4
+pymupdf>=1.24

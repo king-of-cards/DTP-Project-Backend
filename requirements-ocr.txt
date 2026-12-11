@@ -1,0 +1,4 @@
+# Card reading (PaddleOCR). Needs Python 3.12 or 3.13: PaddlePaddle doesn't support 3.14 yet.
+# Install after requirements.txt:  pip install -r requirements-ocr.txt
+paddlepaddle>=3.0
+paddleocr>=3.0
