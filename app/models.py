@@ -68,6 +68,8 @@ class Check(SQLModel, table=True):
     corrected_image_key: str | None = Field(default=None, max_length=500)
     corrected_by: int | None = Field(default=None, foreign_key="users.id")
     corrected_at: datetime | None = None
+    # The frontend's renderer version that drew the corrected image (NULL = not given)
+    corrected_render_version: int | None = None
     languages: list[str] = Field(sa_column=Column(JSON, nullable=False))
     ocr_confidence: float
     text_lines: list[str] = Field(sa_column=Column(JSON, nullable=False))

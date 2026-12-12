@@ -257,6 +257,7 @@ def set_accepted(check_id: int, body: AcceptedIn, user: CurrentUser, session: Se
         }]
         if stale_key:  # the saved corrected image no longer matches
             check.corrected_image_key = check.corrected_by = check.corrected_at = None
+            check.corrected_render_version = None
     check.accepted_ids = after
     session.add(check)
     session.commit()
@@ -267,7 +268,14 @@ def set_accepted(check_id: int, body: AcceptedIn, user: CurrentUser, session: Se
 
 
 @router.post("/api/checks/{check_id}/corrected-image", response_model=CheckOut)
-async def save_corrected_image(check_id: int, file: UploadFile, user: CurrentUser, session: SessionDep):
+async def save_corrected_image(
+    check_id: int,
+    file: UploadFile,
+    user: CurrentUser,
+    session: SessionDep,
+    render_version: int | None = Form(default=None, alias="renderVersion", ge=0, le=2_147_483_647,
+                                      description="The frontend renderer version that drew this image"),
+):
     """Stores the corrected card image the frontend rendered (PNG), replacing any earlier one."""
     check = _correctable(session, check_id, user, "save a corrected image")
     if not (check.accepted_ids or []):
@@ -291,6 +299,7 @@ async def save_corrected_image(check_id: int, file: UploadFile, user: CurrentUse
     check.corrected_image_key = await run_in_threadpool(storage.save_image, data, "image/png")
     check.corrected_by = user.id
     check.corrected_at = utcnow()
+    check.corrected_render_version = render_version  # None when not sent: never keep an old image's version
     session.add(check)
     session.commit()
     if old_key:

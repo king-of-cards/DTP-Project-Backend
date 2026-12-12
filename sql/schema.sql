@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS card_content_checker.checks (
   corrected_image_key VARCHAR(500) NULL,  -- the card with accepted corrections applied (PNG)
   corrected_by INT NULL,
   corrected_at DATETIME NULL,
+  corrected_render_version INT NULL,  -- the frontend renderer version that drew the corrected image
   languages JSON NOT NULL,
   ocr_confidence FLOAT NOT NULL,
   text_lines JSON NOT NULL,

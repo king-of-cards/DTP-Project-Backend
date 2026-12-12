@@ -156,6 +156,7 @@ def check_out(session: Session, check: Check) -> CheckOut:
         corrected_image_url=corrected_image_url(check.id, check.corrected_image_key) if check.corrected_image_key else None,
         corrected_by=who.get(check.corrected_by) if check.corrected_by else None,
         corrected_at=check.corrected_at if check.corrected_image_key else None,
+        corrected_render_version=check.corrected_render_version if check.corrected_image_key else None,
         model_used=check.model_used,
         used_fallback=check.used_fallback,
         input_tokens=check.input_tokens,

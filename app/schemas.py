@@ -188,6 +188,7 @@ class CheckOut(Out):
     corrected_image_url: str | None = None
     corrected_by: PersonOut | None = None
     corrected_at: datetime | None = None
+    corrected_render_version: int | None = None  # renderer version that drew it (null = none saved / not given)
     # How the AI did this check (null for checks made before this was recorded)
     model_used: str | None = None
     used_fallback: bool | None = None
