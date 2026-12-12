@@ -1,0 +1,62 @@
+{
+ "name": "mix_hi_en_engagement",
+ "languages": [
+  "Hindi",
+  "English"
+ ],
+ "lines": [
+  "॥ श्री गणेशाय नमः ॥",
+  "सगाई समारोह",
+  "आपको सादर सूचीत किया जाता है कि हमारे पूत्र",
+  "चि. अमित",
+  "की सगाई आयु. नेहा के साथ",
+  "दिनांक 25 अप्रैल 2027, सोमवार को सम्पपन्न होगी",
+  "Engagement Ceremeny of Amit & Neha",
+  "Sunday, 25th April 2027 at 11.00 AM",
+  "Venue: Shubh Banquet Hall, Lucknow"
+ ],
+ "mistakes": [
+  {
+   "id": "m1",
+   "kind": "vowel_i",
+   "line": 2,
+   "wrong": "सूचीत",
+   "correct": "सूचित",
+   "also": []
+  },
+  {
+   "id": "m2",
+   "kind": "vowel_u",
+   "line": 2,
+   "wrong": "पूत्र",
+   "correct": "पुत्र",
+   "also": []
+  },
+  {
+   "id": "m3",
+   "kind": "extra_syllable",
+   "line": 5,
+   "wrong": "सम्पपन्न",
+   "correct": "सम्पन्न",
+   "also": []
+  },
+  {
+   "id": "m4",
+   "kind": "weekday",
+   "line": 5,
+   "wrong": "सोमवार",
+   "correct": "रविवार",
+   "also": [
+    "25 अप्रैल 2027"
+   ]
+  },
+  {
+   "id": "m5",
+   "kind": "spelling",
+   "line": 6,
+   "wrong": "Ceremeny",
+   "correct": "Ceremony",
+   "also": []
+  }
+ ]
+}

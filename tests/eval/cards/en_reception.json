@@ -1,0 +1,66 @@
+{
+ "name": "en_reception",
+ "languages": [
+  "English"
+ ],
+ "lines": [
+  "With the blessings of the Almighity",
+  "Mr. & Mrs. Rajesh Menon",
+  "request the pleasure of your company",
+  "at the wedding receptoin of their son",
+  "Vikram",
+  "with",
+  "Ananya",
+  "on Friday, 13th March 2027",
+  "at 19.00 PM onwards",
+  "Venue: The Grand Ballroom, Hotel Palm Grove, Kochi",
+  "Kindly confirm your attendance: 98860 54321",
+  "Best compliments from Vikrum's friends"
+ ],
+ "mistakes": [
+  {
+   "id": "m1",
+   "kind": "extra_syllable",
+   "line": 0,
+   "wrong": "Almighity",
+   "correct": "Almighty",
+   "also": []
+  },
+  {
+   "id": "m2",
+   "kind": "spelling",
+   "line": 3,
+   "wrong": "receptoin",
+   "correct": "reception",
+   "also": []
+  },
+  {
+   "id": "m3",
+   "kind": "weekday",
+   "line": 7,
+   "wrong": "Friday",
+   "correct": "Saturday",
+   "also": [
+    "13th March 2027"
+   ]
+  },
+  {
+   "id": "m4",
+   "kind": "time",
+   "line": 8,
+   "wrong": "19.00 PM",
+   "correct": "7.00 PM",
+   "also": []
+  },
+  {
+   "id": "m5",
+   "kind": "name_two_ways",
+   "line": 11,
+   "wrong": "Vikrum's",
+   "correct": "Vikram's",
+   "also": [
+    "Vikram"
+   ]
+  }
+ ]
+}

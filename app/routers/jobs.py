@@ -11,11 +11,11 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import Session, or_, select
 
 from app.deps import AdminUser, CurrentUser, SessionDep
-from app.models import Check, Job, User, utcnow
+from app.models import Check, CheckFailure, Job, User, utcnow
 from app.schemas import JobCreateIn, JobDetailOut, JobOut, JobUpdateIn, Status
 from app.services import storage
 from app.services.dates import utc_range
-from app.services.views import job_detail_out, jobs_out, visible_issue_count
+from app.services.views import accepted_count, approval_blocker, job_detail_out, jobs_out
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -113,25 +113,17 @@ def update_job(job_id: int, body: JobUpdateIn, user: CurrentUser, session: Sessi
             latest = session.exec(
                 select(Check).where(Check.job_id == job.id).order_by(Check.id.desc()).limit(1)
             ).first()
-            if not latest:
-                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Run at least one check before approving.")
-            if not latest.text_lines:
-                raise HTTPException(
-                    status.HTTP_400_BAD_REQUEST,
-                    detail="The latest check read no text from the card, so it proves nothing. "
-                           "Upload a clearer file and check again before approving.",
-                )
-            open_issues = visible_issue_count(latest)
-            if open_issues:
-                raise HTTPException(
-                    status.HTTP_400_BAD_REQUEST,
-                    detail=f"The latest check still has {open_issues} open "
-                           f"{'issue' if open_issues == 1 else 'issues'}. Fix the card and check again, "
-                           "or mark false alarms as ignored, before approving.",
-                )
+            # The same rule as readyToApprove on the job list and job page.
+            blocker = approval_blocker(latest)
+            if blocker:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=blocker)
             job.approved_at = utcnow()
+            job.approved_by = user.id
+            job.approved_with_corrections = accepted_count(latest) > 0
         else:
             job.approved_at = None
+            job.approved_by = None
+            job.approved_with_corrections = False
         job.status = body.status
 
     job.updated_at = utcnow()
@@ -147,9 +139,11 @@ def delete_job(job_id: int, admin: AdminUser, session: SessionDep):
     if not job:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Job not found.")
     checks = session.exec(select(Check).where(Check.job_id == job.id)).all()
-    keys = [c.image_key for c in checks]
+    keys = [c.image_key for c in checks] + [c.corrected_image_key for c in checks if c.corrected_image_key]
     for c in checks:
         session.delete(c)
+    for f in session.exec(select(CheckFailure).where(CheckFailure.job_id == job.id)).all():
+        session.delete(f)
     session.delete(job)
     session.commit()
     # Remove the images only after the database change succeeded.

@@ -41,29 +41,43 @@ def create_token(user_id: int) -> str:
     return jwt.encode(payload, config.SECRET_KEY, algorithm=ALGORITHM)
 
 
-def create_image_sig(check_id: int) -> str:
+def create_image_sig(check_id: int, kind: str = "original") -> str:
     """A signed pass for ONE card image, valid for 1 to 2 hours.
 
     Needed because an <img> tag can't send the login token. The pass only opens
     this one image, so it's harmless if it ends up in a browser's history.
     The expiry is rounded to the hour, so the link stays the same for a while and
     the browser can reuse the cached image instead of downloading it again.
+    `kind` ("original" or "corrected") is signed too, so one image's pass can't open the other.
     """
     now = int(datetime.now(timezone.utc).timestamp())
     exp = (now // 3600 + 2) * 3600
-    return jwt.encode({"img": check_id, "exp": exp}, config.SECRET_KEY, algorithm=ALGORITHM)
+    payload = {"img": check_id, "exp": exp}
+    if kind != "original":
+        payload["kind"] = kind
+    return jwt.encode(payload, config.SECRET_KEY, algorithm=ALGORITHM)
 
 
-def read_image_sig(sig: str) -> int | None:
-    """Returns the check id a valid image pass is for, or None."""
+def read_image_sig(sig: str, kind: str = "original") -> int | None:
+    """Returns the check id a valid image pass of this kind is for, or None."""
     try:
-        return int(jwt.decode(sig, config.SECRET_KEY, algorithms=[ALGORITHM])["img"])
+        data = jwt.decode(sig, config.SECRET_KEY, algorithms=[ALGORITHM])
+        if data.get("kind", "original") != kind:
+            return None
+        return int(data["img"])
     except (jwt.PyJWTError, KeyError, ValueError, TypeError):
         return None
 
 
 def image_url(check_id: int) -> str:
     return f"/api/checks/{check_id}/image?sig={create_image_sig(check_id)}"
+
+
+def corrected_image_url(check_id: int, image_key: str) -> str:
+    """Link to the corrected card image. `v` comes from the stored file's unique name, so it
+    changes every time the image is replaced and the browser never shows a cached older version."""
+    v = image_key.rsplit("/", 1)[-1].split(".", 1)[0][:12]
+    return f"/api/checks/{check_id}/corrected-image?sig={create_image_sig(check_id, 'corrected')}&v={v}"
 
 
 def read_token(token: str) -> int | None:

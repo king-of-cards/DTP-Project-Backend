@@ -122,6 +122,11 @@ class JobOut(Out):
     created_at: datetime
     updated_at: datetime
     approved_at: datetime | None
+    approved_by: PersonOut | None = None  # who approved it (null when not approved)
+    # True when it was approved with accepted corrections (the corrected image is what prints)
+    approved_with_corrections: bool = False
+    # True when the latest check has text and no open issues, and the job isn't approved yet
+    ready_to_approve: bool = False
     check_count: int
     last_issue_count: int | None
     thumb_url: str | None  # latest card image, for list thumbnails
@@ -169,17 +174,37 @@ class CheckOut(Out):
     lines: list[str]
     issues: list[IssueOut]
     ignored_ids: list[str]
+    accepted_ids: list[str] = []  # issues fixed by applying the suggestion (never also ignored)
+    # Who ignored / accepted what, and when: entries are {at, by, byName, ignored|accepted,
+    # unignored|unaccepted, reason}, oldest first. Stored camelCase, returned as is.
+    ignore_log: list[dict] = []
+    accept_log: list[dict] = []
     checked_by: PersonOut
     checked_at: datetime
     image_url: str
     image_width: int | None = None  # pixels, as the browser shows the card (null for older checks)
     image_height: int | None = None
+    # The card with the accepted corrections applied (null when none is saved)
+    corrected_image_url: str | None = None
+    corrected_by: PersonOut | None = None
+    corrected_at: datetime | None = None
+    # How the AI did this check (null for checks made before this was recorded)
+    model_used: str | None = None
+    used_fallback: bool | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None  # includes the model's thinking tokens
+    duration_ms: int | None = None
     job: JobOut
 
 
 class IgnoredIn(In):
     ignored_ids: list[str] = Field(max_length=500)
     reason: str | None = Field(default=None, max_length=500)  # optional: why they were ignored
+
+
+class AcceptedIn(In):
+    accepted_ids: list[str] = Field(max_length=500)
+    reason: str | None = Field(default=None, max_length=500)  # optional note
 
 
 # ---------- Dashboard ----------
@@ -213,6 +238,74 @@ class OperatorStats(Out):
     period: PeriodStats
 
 
+# ----- KPIs. "In the period" = between midnight IST on start and midnight IST after end.
+# Percentages are 0-100 and null when there is nothing to divide by.
+
+class JobKpis(Out):
+    created: int = 0  # jobs created in the period
+    pending: int = 0  # right now (same as the job list's "pending" filter)
+    in_progress: int = 0  # right now
+    approved: int = 0  # approved in the period
+
+
+class CheckKpis(Out):
+    total: int = 0  # checks that finished in the period, re-checks included
+    failed: int = 0  # checks that didn't finish in the period
+    failed_by_reason: dict[str, int] = {}  # e.g. {"busy": 2, "credits": 1}
+    avg_checks_per_job: float = 0.0  # total / jobs checked in the period
+
+
+class IssueKpis(Out):
+    found: int = 0  # issues in every check of the period (open + ignored)
+    by_category: dict[str, int] = {}  # spelling, grammar, punctuation, detail
+    by_language: dict[str, int] = {}  # from the script of the wrong text; adds up to found
+    # issues of earlier checks gone from the check a job was approved on, plus the issues
+    # accepted on that check (each mistake counted once)
+    fixed: int = 0
+    ignored: int = 0  # of found, marked ignored (false alarms)
+    accepted: int = 0  # of found, fixed by accepting the AI's correction
+    ignore_rate: float | None = None  # ignored / found, %
+    open_now: int = 0  # open issues on the latest check of every unapproved job (= job list sum)
+
+
+class QualityKpis(Out):
+    # approved in period whose first check had no real mistakes (only false alarms, i.e. ignored), %.
+    # Accepted corrections count as mistakes: that card wasn't right the first time.
+    first_time_right_pct: float | None = None
+    approved_with_ignored: int = 0  # approved in period with ignored issues on the approved check
+    approved_with_corrections: int = 0  # approved in period with accepted corrections
+
+
+class SpeedKpis(Out):
+    avg_minutes_first_check_to_approval: float | None = None  # jobs approved in the period
+
+
+class AiKpis(Out):
+    checks_main_model: int = 0
+    checks_backup_model: int = 0
+    input_tokens: int = 0  # checks + failed checks of the period
+    output_tokens: int = 0  # includes the model's thinking tokens (billed as output)
+    est_cost: float = 0.0  # from AI_PRICE_PER_M_INPUT / AI_PRICE_PER_M_OUTPUT (0 when not set)
+
+
+class OperatorKpis(Out):
+    operator_id: int
+    name: str
+    checks: int = 0
+    approved: int = 0
+    issues_found: int = 0
+    ignored: int = 0
+    ignore_rate: float | None = None  # %
+    avg_minutes_to_approval: float | None = None  # first check -> approval
+
+
+class DailyKpis(Out):
+    date: date  # IST day
+    checks: int = 0
+    approved: int = 0
+    issues_found: int = 0
+
+
 class DashboardOut(Out):
     start: date  # first day of the period (India time)
     end: date  # last day of the period, included
@@ -220,3 +313,12 @@ class DashboardOut(Out):
     counts: StatusCounts  # where the jobs stand right now
     period: PeriodStats
     operators: list[OperatorStats]  # admin's own dashboard only
+    # KPIs (see the classes above for exact definitions)
+    jobs: JobKpis
+    checks: CheckKpis
+    issues: IssueKpis
+    quality: QualityKpis
+    speed: SpeedKpis
+    ai: AiKpis
+    per_operator: list[OperatorKpis]
+    daily: list[DailyKpis]

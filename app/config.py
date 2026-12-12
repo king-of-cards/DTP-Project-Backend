@@ -14,6 +14,10 @@ DB_USER = os.getenv("DB_USER", "")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 DB_NAME = os.getenv("DB_NAME", "card_content_checker")
 
+# Connections per server process (see database.py). RDS allows 61 in all.
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "5"))
+DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "5"))
+
 # Optional: a full database URL. Overrides the DB_* values above.
 # Used only for local testing (e.g. sqlite:///./test.db).
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -50,7 +54,8 @@ GEMINI_API_KEY = _env("GEMINI_API_KEY", "QWEN_API_KEY")
 GEMINI_BASE_URL = _env("GEMINI_BASE_URL", "QWEN_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
 # (gemini-2.5-flash is "no longer available to new users": new AI Studio projects get a 404.)
 GEMINI_MODEL = _env("GEMINI_MODEL", "QWEN_MODEL", "gemini-3.5-flash")
-# Backup models, tried in order when the main one is busy, too slow or down.
+# Backup model, tried once when the main one is busy, too slow, down or answers badly.
+# Only the first one listed is used (one fallback, no retries).
 GEMINI_FALLBACK_MODELS = [
     m.strip() for m in _env("GEMINI_FALLBACK_MODELS", "QWEN_FALLBACK_MODELS").split(",")
     if m.strip() and m.strip() != GEMINI_MODEL
@@ -58,15 +63,23 @@ GEMINI_FALLBACK_MODELS = [
 # Room for the model's answer (thinking + every line of a long card + the issues).
 AI_MAX_OUTPUT_TOKENS = max(int(os.getenv("AI_MAX_OUTPUT_TOKENS", "16384")), 8192)
 # Card images are shrunk to this size (longest side, in pixels) before sending.
-IMAGE_MAX_SIDE = int(os.getenv("IMAGE_MAX_SIDE", "3500"))
+# Tested on a 4480 px Kannada card with 10 px small print: 2000 reads every line the same as
+# 3500 (Gemini scales every image to the same token budget anyway), and prepares 2x faster.
+IMAGE_MAX_SIDE = int(os.getenv("IMAGE_MAX_SIDE", "2000"))
 
-# Give up on one AI call after this many seconds, so a check can never hang forever.
-AI_TIMEOUT_SECONDS = int(os.getenv("AI_TIMEOUT_SECONDS", "90"))
-# How hard the model "thinks" before answering: low (fastest), medium or high.
-# Leave empty to use the model's own default.
+# Give up on one AI call after this many seconds, then try the backup model once (also
+# with this limit). So a check takes at most about twice this.
+AI_TIMEOUT_SECONDS = int(os.getenv("AI_TIMEOUT_SECONDS", "45"))
+# How hard the model "thinks" before answering: minimal (no thinking), low, medium or high.
+# Both gemini-3.5-flash and -lite accept these. Leave empty to use the model's own default.
+# (low and minimal found the same mistakes in testing; low costs a few hundred tokens.)
 AI_REASONING_EFFORT = os.getenv("AI_REASONING_EFFORT", "low").strip().lower()
 # PDFs: how many pages to send at most (a card is usually 1-2 pages).
 AI_MAX_PDF_PAGES = int(os.getenv("AI_MAX_PDF_PAGES", "4"))
+# Price per million tokens, for the dashboard's cost estimate (0 = don't estimate).
+# Output includes the model's "thinking" tokens, which Gemini bills as output.
+AI_PRICE_PER_M_INPUT = float(os.getenv("AI_PRICE_PER_M_INPUT", "0") or 0)
+AI_PRICE_PER_M_OUTPUT = float(os.getenv("AI_PRICE_PER_M_OUTPUT", "0") or 0)
 
 if not SECRET_KEY or len(SECRET_KEY) < 32:
     raise RuntimeError(

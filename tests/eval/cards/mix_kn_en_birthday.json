@@ -1,0 +1,51 @@
+{
+ "name": "mix_kn_en_birthday",
+ "languages": [
+  "Kannada",
+  "English"
+ ],
+ "lines": [
+  "ಶ್ರೀ ಗಣೇಶ ಪ್ರಸನ್ನ",
+  "ಹುಟ್ಟುಹಬ್ಬದ ಸಂಭ್ರಮ",
+  "ನಮ್ಮ ಮಗ ಚಿ. ಸಮರ್ಥನ ಮೋದಲ ಹುಟುಹಬ್ಬಕ್ಕೆ ತಮಗೆ ಆತ್ಮಿಯ ಆಹ್ವಾನ",
+  "Samarth's 1st Birthday Celebraton",
+  "Date: Sunday, 4th April 2027",
+  "Time: 6.30 PM",
+  "Venue: Sri Sai Party Hall, Hubballi",
+  "RSVP: Mahesh & Deepa, 94480 11223"
+ ],
+ "mistakes": [
+  {
+   "id": "m1",
+   "kind": "vowel_o",
+   "line": 2,
+   "wrong": "ಮೋದಲ",
+   "correct": "ಮೊದಲ",
+   "also": []
+  },
+  {
+   "id": "m2",
+   "kind": "vowel_i",
+   "line": 2,
+   "wrong": "ಆತ್ಮಿಯ",
+   "correct": "ಆತ್ಮೀಯ",
+   "also": []
+  },
+  {
+   "id": "m3",
+   "kind": "ottakshara",
+   "line": 2,
+   "wrong": "ಹುಟುಹಬ್ಬಕ್ಕೆ",
+   "correct": "ಹುಟ್ಟುಹಬ್ಬಕ್ಕೆ",
+   "also": []
+  },
+  {
+   "id": "m4",
+   "kind": "spelling",
+   "line": 3,
+   "wrong": "Celebraton",
+   "correct": "Celebration",
+   "also": []
+  }
+ ]
+}

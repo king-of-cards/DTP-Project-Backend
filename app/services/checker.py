@@ -19,11 +19,12 @@ import logging
 import re
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from functools import lru_cache
 
 from app import config
+from app.services.timing import step
 
 log = logging.getLogger("uvicorn.error")  # shows up in the uvicorn terminal
 
@@ -31,12 +32,24 @@ log = logging.getLogger("uvicorn.error")  # shows up in the uvicorn terminal
 LANGUAGES = ["English", "Kannada", "Hindi", "Tamil", "Telugu"]
 CATEGORIES = ("spelling", "grammar", "punctuation", "detail")
 
-# Images are shrunk to config.IMAGE_MAX_SIDE (longest side) before sending: big enough
-# for small print and matras. JPEGs are saved at this quality:
+# Images are shrunk to config.IMAGE_MAX_SIDE (longest side) before sending. Gemini bills
+# (and reads) every image at the same token budget whatever its size, so sending more
+# pixels only makes the upload slower. JPEGs are saved at this quality:
 JPEG_QUALITY = 95
 # A PNG bigger than this after shrinking is sent as JPEG instead, so the request stays
 # well under Gemini's ~20 MB limit for images sent inside the request.
 PNG_MAX_BYTES = 8 * 1024 * 1024
+
+
+@dataclass
+class AIUsage:
+    """How the AI did on one check: saved on the check (or the failure) for the dashboard."""
+
+    model_used: str | None = None  # the model that answered (or, on failure, the last one tried)
+    used_fallback: bool = False  # True = the main model failed and a backup answered
+    input_tokens: int = 0  # summed over every call, retries included
+    output_tokens: int = 0  # includes thinking tokens, which Gemini bills as output
+    duration_ms: int | None = None  # the whole check
 
 
 @dataclass
@@ -45,15 +58,22 @@ class CheckResult:
     ocr_confidence: float
     lines: list[str]
     issues: list[dict]
+    ai: AIUsage = field(default_factory=AIUsage)
 
 
 class CheckError(Exception):
-    """A problem the operator should see, with a plain message and an HTTP status."""
+    """A problem the operator should see, with a plain message and an HTTP status.
 
-    def __init__(self, message: str, status: int = 502):
+    `reason` is a short code for counting failures (credits, key, busy, bad_file, ...);
+    `ai` is what the AI used before it failed.
+    """
+
+    def __init__(self, message: str, status: int = 502, reason: str = "error", ai: AIUsage | None = None):
         super().__init__(message)
         self.message = message
         self.status = status
+        self.reason = reason
+        self.ai = ai or AIUsage()
 
 
 def run_check(data: bytes, languages: list[str], content_type: str = "image/jpeg") -> CheckResult:
@@ -62,12 +82,27 @@ def run_check(data: bytes, languages: list[str], content_type: str = "image/jpeg
     `languages` are the ones the operator ticked, e.g. ["Kannada", "English"].
     `content_type` is "image/jpeg", "image/png" or "application/pdf".
     """
+    started = time.monotonic()
     if config.CHECKER_MODE == "sample":
-        return sample_result(languages)
+        result = sample_result(languages)
+        result.ai = AIUsage(model_used="sample", duration_ms=round((time.monotonic() - started) * 1000))
+        return result
 
-    pages = prepare_pages(data, content_type)
-    answer = ask_ai(pages, languages)
-    return build_result(answer, languages, page_count=len(pages))
+    usage = AIUsage()
+    try:
+        with step("prepare"):  # resize / encode (PDF: render the pages)
+            pages = prepare_pages(data, content_type)
+        with step("ai"):
+            answer = ask_ai(pages, languages, usage)
+        with step("parse"):  # line cleanup, issue placement, date rule
+            result = build_result(answer, languages, page_count=len(pages))
+    except CheckError as e:
+        usage.duration_ms = round((time.monotonic() - started) * 1000)
+        e.ai = usage
+        raise
+    usage.duration_ms = round((time.monotonic() - started) * 1000)
+    result.ai = usage
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +135,10 @@ def image_size(data: bytes, content_type: str) -> tuple[int | None, int | None]:
 
         with Image.open(io.BytesIO(data)) as img:
             width, height = img.size
-            if img.getexif().get(0x0112) in (5, 6, 7, 8):  # EXIF says "rotated 90 degrees"
+            # For a PNG, getexif() decodes the whole image unless its EXIF came before the
+            # pixels (then it's already in img.info). Only phone photos (JPEG) are ever turned.
+            has_exif = img.format != "PNG" or "exif" in img.info
+            if has_exif and img.getexif().get(0x0112) in (5, 6, 7, 8):  # EXIF says "rotated 90 degrees"
                 width, height = height, width
         return width, height
     except Exception as e:  # never fail a check over this
@@ -114,6 +152,10 @@ def _shrink_image(data: bytes, content_type: str) -> tuple[bytes, str]:
 
     try:
         img = Image.open(io.BytesIO(data))
+        if img.format == "JPEG":
+            # Decode a big JPEG at a fraction of its size straight away (much faster);
+            # it stays at least IMAGE_MAX_SIDE, so thumbnail() below still sets the final size.
+            img.draft("RGB", (config.IMAGE_MAX_SIDE, config.IMAGE_MAX_SIDE))
         img = ImageOps.exif_transpose(img)  # phone photos: apply the rotation they were taken with
         if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
             # Put transparent parts on white. A plain convert("RGB") makes them black,
@@ -124,12 +166,12 @@ def _shrink_image(data: bytes, content_type: str) -> tuple[bytes, str]:
         else:
             img = img.convert("RGB")
     except Exception as e:
-        raise CheckError("This image couldn't be opened. Save it again as JPG or PNG and re-upload.", 400) from e
+        raise CheckError("This image couldn't be opened. Save it again as JPG or PNG and re-upload.", 400, reason="bad_file") from e
     img.thumbnail((config.IMAGE_MAX_SIDE, config.IMAGE_MAX_SIDE))
 
     if content_type == "image/png":
         out = io.BytesIO()
-        img.save(out, format="PNG", optimize=True)
+        img.save(out, format="PNG")  # optimize=True: 2.5x slower for <1% smaller
         if out.tell() <= PNG_MAX_BYTES:
             return out.getvalue(), "image/png"
         log.info("PNG is %.1f MB after shrinking; sending it as JPEG", out.tell() / 1024 / 1024)
@@ -144,16 +186,16 @@ def _pdf_pages(data: bytes) -> list[bytes]:
     except ImportError as e:  # e.g. its DLL blocked by Windows Application Control
         log.error("PDF reader (pymupdf) couldn't load: %s", e)
         raise CheckError("Check failed: PDF reading isn't available on this server right now. "
-                         "Upload the card as JPG or PNG instead.", 503) from e
+                         "Upload the card as JPG or PNG instead.", 503, reason="pdf_unavailable") from e
 
     try:
         doc = pymupdf.open(stream=data, filetype="pdf")
     except Exception as e:
-        raise CheckError("This PDF couldn't be opened. Export it again and re-upload.", 400) from e
+        raise CheckError("This PDF couldn't be opened. Export it again and re-upload.", 400, reason="bad_file") from e
     if doc.needs_pass:
-        raise CheckError("This PDF is password-protected. Upload a copy without a password.", 400)
+        raise CheckError("This PDF is password-protected. Upload a copy without a password.", 400, reason="bad_file")
     if doc.page_count == 0:
-        raise CheckError("This PDF has no pages.", 400)
+        raise CheckError("This PDF has no pages.", 400, reason="bad_file")
 
     pages = []
     for page in doc.pages(0, min(doc.page_count, config.AI_MAX_PDF_PAGES)):
@@ -195,7 +237,7 @@ For each mistake give: the line number, the wrong text copied EXACTLY from your 
 (character for character), the suggested correction, a category
 (spelling | grammar | punctuation | detail), a short reason, and where the wrong text is on the image.
 If you are unsure whether something is a mistake, still report it, with reason "please verify".
-Return only JSON.
+Return only JSON, compact: on one line, no indentation.
 
 JSON shape (use exactly these keys):
 {"transcription": ["first printed line", "second printed line"],
@@ -208,7 +250,7 @@ JSON shape (use exactly these keys):
 - "original": the shortest piece of that line (usually one word) that contains the mistake, copied
   character for character from "transcription". "suggestion": what should replace exactly that
   piece (empty string if it should be deleted).
-- "explanation": the short reason ("please verify" if unsure).
+- "explanation": the reason in at most 10 words ("please verify" if unsure).
 - "page": which page image the text is on, starting at 0 (always 0 for a single image).
 - "box_2d": the bounding box of the wrong text on that page image, as [ymin, xmin, ymax, xmax]
   normalized to 0-1000. Use null if you can't locate it.
@@ -221,7 +263,7 @@ JSON shape (use exactly these keys):
 def _client():
     from openai import OpenAI
 
-    # We handle retries ourselves (by trying the backup model), so max_retries=0.
+    # No automatic retries: a check tries the main model once, then the backup once.
     return OpenAI(
         api_key=config.GEMINI_API_KEY,
         base_url=config.GEMINI_BASE_URL,
@@ -230,16 +272,19 @@ def _client():
     )
 
 
-def ask_ai(pages: list[tuple[bytes, str]], languages: list[str]) -> dict:
+def ask_ai(pages: list[tuple[bytes, str]], languages: list[str], usage: AIUsage | None = None) -> dict:
     """Sends the page images to the AI and returns its parsed JSON answer.
 
-    Tries the main model, then each backup model. An answer that is cut off or isn't
-    valid JSON is asked for once more; after that the next model is tried. Raises
-    CheckError with a message the operator can understand when none of them answer,
-    so a broken answer never turns into "no mistakes found".
+    One call to the main model (at most AI_TIMEOUT_SECONDS). If it times out, is busy,
+    is down, isn't found, or gives an answer that is cut off or isn't valid JSON, one call
+    to the backup model. Nothing else is retried. Errors that the backup would get too
+    (key refused, credits used up, request rejected) stop at once. Raises CheckError with
+    a message the operator can understand, so a broken answer never turns into
+    "no mistakes found".
     """
     import openai
 
+    usage = usage if usage is not None else AIUsage()  # filled in as the calls happen
     content: list[dict] = [{
         "type": "text",
         "text": f"Card languages: {', '.join(languages)}. "
@@ -253,78 +298,70 @@ def ask_ai(pages: list[tuple[bytes, str]], languages: list[str]) -> dict:
 
     problem = "error"  # what went wrong last: a key of messages_for_operator below
     failed_status: int | str = "?"
-    for model in [config.GEMINI_MODEL, *config.GEMINI_FALLBACK_MODELS]:
-        options: dict = {"response_format": {"type": "json_object"}}
-        if config.AI_REASONING_EFFORT in ("low", "medium", "high"):
-            options["reasoning_effort"] = config.AI_REASONING_EFFORT
+    options: dict = {"response_format": {"type": "json_object"}}
+    if config.AI_REASONING_EFFORT in ("minimal", "low", "medium", "high"):
+        options["reasoning_effort"] = config.AI_REASONING_EFFORT
 
-        bad_answers = 0
-        option_retry_used = False
-        while True:
-            started = time.monotonic()
-            try:
-                response = _client().chat.completions.create(
-                    model=model, messages=messages, temperature=0,
-                    max_tokens=config.AI_MAX_OUTPUT_TOKENS, **options,
-                )
-            except openai.APITimeoutError:
-                log.warning("AI %s: no answer within %ss", model, config.AI_TIMEOUT_SECONDS)
-                problem = "timeout"
-                break
-            except openai.RateLimitError as e:
-                log.warning("AI %s: busy or usage limit reached: %s", model, _short(e))
-                problem = "busy"
-                break
-            except (openai.AuthenticationError, openai.PermissionDeniedError) as e:
-                log.error("AI %s: key refused: %s", model, _short(e))
-                problem = "key"
-                break
-            except openai.NotFoundError as e:
-                log.error("AI %s: model not found: %s", model, _short(e))
-                problem = "model"
-                break
-            except openai.BadRequestError as e:
-                if not option_retry_used and options:
-                    log.warning("AI %s refused an option, retrying without it: %s", model, _short(e))
-                    options = {}
-                    option_retry_used = True
-                    continue
-                log.error("AI %s: bad request: %s", model, _short(e))
-                problem = "bad_request"
-                break
-            except openai.APIConnectionError as e:
-                log.warning("AI %s: couldn't connect: %s", model, _short(e))
-                problem = "connection"
-                break
-            except openai.APIStatusError as e:
-                log.warning("AI %s: HTTP %s: %s", model, e.status_code, _short(e))
-                # 402 = Gemini prepaid credits used up (Google's text: "prepayment credits are depleted")
-                # 503 = model overloaded ("experiencing high demand"); the backup model is tried next
-                problem = {402: "credits", 503: "busy"}.get(e.status_code, "error")
-                failed_status = e.status_code
-                break
-
-            seconds = time.monotonic() - started
-            usage = getattr(response, "usage", None)
-            log.info(
-                "AI %s answered in %.1fs (tokens in %s, out %s)",
-                model, seconds,
-                getattr(usage, "prompt_tokens", "?"), getattr(usage, "completion_tokens", "?"),
+    for model in [config.GEMINI_MODEL, *config.GEMINI_FALLBACK_MODELS[:1]]:
+        usage.model_used = model
+        usage.used_fallback = model != config.GEMINI_MODEL
+        started = time.monotonic()
+        try:
+            response = _client().chat.completions.create(
+                model=model, messages=messages, temperature=0,
+                max_tokens=config.AI_MAX_OUTPUT_TOKENS, **options,
             )
-            choice = response.choices[0] if response.choices else None
-            text = (choice.message.content or "") if choice else ""
-            finish = getattr(choice, "finish_reason", None)
-            answer = _parse_json(text) if finish != "length" else None
-            if answer is not None and _has_shape(answer):
-                return answer
+        except openai.APITimeoutError:
+            log.warning("AI %s: no answer within %ss", model, config.AI_TIMEOUT_SECONDS)
+            problem = "timeout"
+            continue  # -> backup
+        except openai.RateLimitError as e:
+            # Quotas are per model, so the backup may still have room.
+            log.warning("AI %s: busy or usage limit reached: %s", model, _short(e))
+            problem = "busy"
+            continue
+        except openai.NotFoundError as e:
+            log.error("AI %s: model not found: %s", model, _short(e))
+            problem = "model"
+            continue
+        except openai.APIConnectionError as e:
+            log.warning("AI %s: couldn't connect: %s", model, _short(e))
+            problem = "connection"
+            continue
+        except (openai.AuthenticationError, openai.PermissionDeniedError) as e:
+            log.error("AI %s: key refused: %s", model, _short(e))
+            problem = "key"
+            break  # same key for the backup: don't try it
+        except openai.BadRequestError as e:
+            log.error("AI %s: bad request: %s", model, _short(e))
+            problem = "bad_request"
+            break  # the same request would be rejected again
+        except openai.APIStatusError as e:
+            log.warning("AI %s: HTTP %s: %s", model, e.status_code, _short(e))
+            # 402 = Gemini prepaid credits used up (Google's text: "prepayment credits are depleted")
+            # 503 = model overloaded ("experiencing high demand")
+            problem = {402: "credits", 503: "busy"}.get(e.status_code, "error")
+            failed_status = e.status_code
+            if 400 <= e.status_code < 500:
+                break  # other 4xx: the backup would get the same answer
+            continue  # 5xx: the backup may be fine
 
-            reason = "cut off (hit the output token limit)" if finish == "length" else "not valid JSON in the expected shape"
-            log.warning("AI %s: answer %s: %r", model, reason, text[:300])
-            problem = "bad_answer"
-            bad_answers += 1
-            if bad_answers >= 2:
-                break  # asked twice; try the next model
-            log.warning("AI %s: asking once more", model)
+        seconds = time.monotonic() - started
+        tokens_in, tokens_out = _tokens(getattr(response, "usage", None))
+        usage.input_tokens += tokens_in
+        usage.output_tokens += tokens_out
+        log.info("AI %s answered in %.1fs (tokens in %s, out %s incl. thinking)",
+                 model, seconds, tokens_in, tokens_out)
+        choice = response.choices[0] if response.choices else None
+        text = (choice.message.content or "") if choice else ""
+        finish = getattr(choice, "finish_reason", None)
+        answer = _parse_json(text) if finish != "length" else None
+        if answer is not None and _has_shape(answer):
+            return answer
+
+        reason = "cut off (hit the output token limit)" if finish == "length" else "not valid JSON in the expected shape"
+        log.warning("AI %s: answer %s: %r", model, reason, text[:300])
+        problem = "bad_answer"  # -> backup
 
     # Short, safe reasons the frontend shows as-is: no keys, no tracebacks.
     messages_for_operator = {
@@ -344,7 +381,19 @@ def ask_ai(pages: list[tuple[bytes, str]], languages: list[str]) -> dict:
                        "card was NOT checked. Try again; if it keeps happening, split a long card into pages.", 502),
         "error": (f"Check failed: AI service error (HTTP {failed_status}). Try again.", 502),
     }
-    raise CheckError(*messages_for_operator[problem])
+    message, status = messages_for_operator[problem]
+    raise CheckError(message, status, reason=problem, ai=usage)
+
+
+def _tokens(usage) -> tuple[int, int]:
+    """(input, output) tokens of one AI call. Gemini's completion_tokens leaves out the
+    thinking tokens, which are billed as output, so output = total - input when total is given."""
+    if usage is None:
+        return 0, 0
+    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+    total = int(getattr(usage, "total_tokens", 0) or 0)
+    tokens_out = total - tokens_in if total >= tokens_in and total else int(getattr(usage, "completion_tokens", 0) or 0)
+    return tokens_in, tokens_out
 
 
 def _short(e: Exception) -> str:
@@ -405,7 +454,7 @@ def build_result(answer: dict, languages: list[str], page_count: int = 1) -> Che
             lines.append(text)
     lines = lines[:300]
     if not lines:
-        raise CheckError("No text could be read from this card. Upload a clearer photo or scan.", 422)
+        raise CheckError("No text could be read from this card. Upload a clearer photo or scan.", 422, reason="no_text")
 
     placed: list[dict] = []
     unplaced: list[dict] = []
