@@ -134,15 +134,30 @@ class JobDetailOut(JobOut):
 # ---------- Checks ----------
 # These match CheckResult and Issue in the frontend's src/lib/types.ts.
 
+class BoxOut(Out):
+    """A rectangle as fractions (0 to 1) of the page image's width and height, from the top-left."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+
+
 class IssueOut(Out):
     id: str
     category: Literal["spelling", "grammar", "punctuation", "detail"]
-    line: int
-    start: int
-    end: int
+    # null when the issue couldn't be placed on the text (then unplaced is true)
+    line: int | None
+    start: int | None
+    end: int | None
     original: str
     suggestion: str
     explanation: str
+    unplaced: bool = False  # true = listed, but not underlined on the card text
+    # Where the wrong text is on the card image (null when the AI couldn't say, or for older checks)
+    page: int | None = None  # page of a PDF, from 0 (always 0 for an image)
+    box: BoxOut | None = None
+    text_color: str | None = None  # "#rrggbb" of the printed text
 
 
 class CheckOut(Out):
@@ -157,11 +172,14 @@ class CheckOut(Out):
     checked_by: PersonOut
     checked_at: datetime
     image_url: str
+    image_width: int | None = None  # pixels, as the browser shows the card (null for older checks)
+    image_height: int | None = None
     job: JobOut
 
 
 class IgnoredIn(In):
     ignored_ids: list[str] = Field(max_length=500)
+    reason: str | None = Field(default=None, max_length=500)  # optional: why they were ignored
 
 
 # ---------- Dashboard ----------

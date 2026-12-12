@@ -51,9 +51,15 @@ class Check(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id")
     file_name: str = Field(max_length=255)
     image_key: str = Field(max_length=500)
+    # The card's size in pixels as shown in the browser (NULL for checks made before this existed)
+    image_width: int | None = None
+    image_height: int | None = None
     languages: list[str] = Field(sa_column=Column(JSON, nullable=False))
     ocr_confidence: float
     text_lines: list[str] = Field(sa_column=Column(JSON, nullable=False))
     issues: list[dict] = Field(sa_column=Column(JSON, nullable=False))
     ignored_ids: list[str] = Field(sa_column=Column(JSON, nullable=False))
+    # Who marked or unmarked issues as ignored, when, and why. Newest last. NULL = never changed.
+    # Each entry: {"at", "by", "byName", "ignored": [ids], "unignored": [ids], "reason"}
+    ignore_log: list[dict] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime = Field(default_factory=utcnow)

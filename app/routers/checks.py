@@ -80,17 +80,25 @@ async def create_check(
     except checker.CheckError as e:
         _delete_file(key)
         raise HTTPException(e.status, detail=e.message)
-    except Exception:
+    except Exception as e:
         _delete_file(key)
         log.exception("Check failed for job %s", job_id)  # full error in the uvicorn terminal
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="The check didn't finish. Try again.")
+        # Only the error's type goes to the browser (safe: no message, no traceback).
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            detail=f"Check failed: unexpected server error ({type(e).__name__}). "
+                   "Try again; if it keeps happening, the admin can see details in the server log.",
+        )
 
     # 4. Save the result, and move the job from "pending" to "in progress".
+    width, height = await run_in_threadpool(checker.image_size, data, content_type)
     check = Check(
         job_id=job.id,
         user_id=user.id,
         file_name=(file.filename or f"card.{storage.ALLOWED_TYPES[content_type]}")[:255],
         image_key=key,
+        image_width=width,
+        image_height=height,
         languages=result.languages,
         ocr_confidence=result.ocr_confidence,
         text_lines=result.lines,
@@ -114,10 +122,25 @@ def get_check(check_id: int, user: CurrentUser, session: SessionDep):
 
 @router.patch("/api/checks/{check_id}/ignored", response_model=CheckOut)
 def set_ignored(check_id: int, body: IgnoredIn, user: CurrentUser, session: SessionDep):
-    """Saves which issues the operator marked "ignore" (false alarms)."""
+    """Saves which issues the operator marked "ignore" (false alarms), and who did it."""
     check = get_check_for(session, check_id, user)
     known = {i["id"] for i in check.issues}
-    check.ignored_ids = [i for i in dict.fromkeys(body.ignored_ids) if i in known]
+    before = list(check.ignored_ids or [])
+    after = [i for i in dict.fromkeys(body.ignored_ids) if i in known]
+    added = [i for i in after if i not in before]
+    removed = [i for i in before if i not in after]
+    if added or removed:
+        reason = (body.reason or "").strip() or None
+        # A new list (not .append) so SQLAlchemy sees the JSON column changed.
+        check.ignore_log = [*(check.ignore_log or []), {
+            "at": utcnow().isoformat().replace("+00:00", "Z"),
+            "by": user.id,
+            "byName": user.full_name,
+            "ignored": added,
+            "unignored": removed,
+            "reason": reason,
+        }]
+    check.ignored_ids = after
     session.add(check)
     session.commit()
     session.refresh(check)

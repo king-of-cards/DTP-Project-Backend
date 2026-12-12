@@ -15,7 +15,7 @@ from app.models import Check, Job, User, utcnow
 from app.schemas import JobCreateIn, JobDetailOut, JobOut, JobUpdateIn, Status
 from app.services import storage
 from app.services.dates import utc_range
-from app.services.views import job_detail_out, jobs_out
+from app.services.views import job_detail_out, jobs_out, visible_issue_count
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -110,9 +110,25 @@ def update_job(job_id: int, body: JobUpdateIn, user: CurrentUser, session: Sessi
 
     if body.status is not None and body.status != job.status:
         if body.status == "approved":
-            has_check = session.exec(select(Check.id).where(Check.job_id == job.id).limit(1)).first()
-            if not has_check:
+            latest = session.exec(
+                select(Check).where(Check.job_id == job.id).order_by(Check.id.desc()).limit(1)
+            ).first()
+            if not latest:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="Run at least one check before approving.")
+            if not latest.text_lines:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    detail="The latest check read no text from the card, so it proves nothing. "
+                           "Upload a clearer file and check again before approving.",
+                )
+            open_issues = visible_issue_count(latest)
+            if open_issues:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    detail=f"The latest check still has {open_issues} open "
+                           f"{'issue' if open_issues == 1 else 'issues'}. Fix the card and check again, "
+                           "or mark false alarms as ignored, before approving.",
+                )
             job.approved_at = utcnow()
         else:
             job.approved_at = None

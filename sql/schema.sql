@@ -40,11 +40,14 @@ CREATE TABLE IF NOT EXISTS card_content_checker.checks (
   user_id INT NOT NULL,
   file_name VARCHAR(255) NOT NULL,
   image_key VARCHAR(500) NOT NULL,
+  image_width INT NULL,   -- card size in pixels, as the browser shows it
+  image_height INT NULL,
   languages JSON NOT NULL,
   ocr_confidence FLOAT NOT NULL,
   text_lines JSON NOT NULL,
   issues JSON NOT NULL,
   ignored_ids JSON NOT NULL,
+  ignore_log JSON NULL,  -- who ignored/unignored which issues, when, and why
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_checks_job FOREIGN KEY (job_id) REFERENCES card_content_checker.jobs (id) ON DELETE CASCADE,
   CONSTRAINT fk_checks_user FOREIGN KEY (user_id) REFERENCES card_content_checker.users (id),

@@ -98,5 +98,7 @@ def check_out(session: Session, check: Check) -> CheckOut:
         checked_by=people(session, [check.user_id])[check.user_id],
         checked_at=check.created_at,
         image_url=image_url(check.id),
+        image_width=check.image_width,
+        image_height=check.image_height,
         job=jobs_out(session, [session.get(Job, check.job_id)])[0],
     )

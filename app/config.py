@@ -40,15 +40,25 @@ MAX_PDF_MB = int(os.getenv("MAX_PDF_MB", "5"))
 # "ai"     = send the card to the AI model below.
 CHECKER_MODE = os.getenv("CHECKER_MODE", "sample").strip().lower()
 
-# Any OpenAI-style API works. For Gemini direct from Google:
-#   QWEN_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
-#   QWEN_MODEL=gemini-2.5-pro
-# (The names start with QWEN_ because Qwen was the first plan. They work for any model.)
-QWEN_API_KEY = os.getenv("QWEN_API_KEY", "").strip()
-QWEN_BASE_URL = os.getenv("QWEN_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/").strip()
-QWEN_MODEL = os.getenv("QWEN_MODEL", "gemini-2.5-pro").strip()
+def _env(name: str, old_name: str, default: str = "") -> str:
+    """Reads GEMINI_* first, then the old QWEN_* name (kept so older .env files still work)."""
+    return (os.getenv(name) or os.getenv(old_name) or default).strip()
+
+
+# Gemini, through its OpenAI-style API (any OpenAI-style API works).
+GEMINI_API_KEY = _env("GEMINI_API_KEY", "QWEN_API_KEY")
+GEMINI_BASE_URL = _env("GEMINI_BASE_URL", "QWEN_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
+# (gemini-2.5-flash is "no longer available to new users": new AI Studio projects get a 404.)
+GEMINI_MODEL = _env("GEMINI_MODEL", "QWEN_MODEL", "gemini-3.5-flash")
 # Backup models, tried in order when the main one is busy, too slow or down.
-QWEN_FALLBACK_MODELS = [m.strip() for m in os.getenv("QWEN_FALLBACK_MODELS", "").split(",") if m.strip()]
+GEMINI_FALLBACK_MODELS = [
+    m.strip() for m in _env("GEMINI_FALLBACK_MODELS", "QWEN_FALLBACK_MODELS").split(",")
+    if m.strip() and m.strip() != GEMINI_MODEL
+]
+# Room for the model's answer (thinking + every line of a long card + the issues).
+AI_MAX_OUTPUT_TOKENS = max(int(os.getenv("AI_MAX_OUTPUT_TOKENS", "16384")), 8192)
+# Card images are shrunk to this size (longest side, in pixels) before sending.
+IMAGE_MAX_SIDE = int(os.getenv("IMAGE_MAX_SIDE", "3500"))
 
 # Give up on one AI call after this many seconds, so a check can never hang forever.
 AI_TIMEOUT_SECONDS = int(os.getenv("AI_TIMEOUT_SECONDS", "90"))
@@ -68,8 +78,8 @@ if CHECKER_MODE not in ("sample", "ai"):
     raise RuntimeError('CHECKER_MODE in .env must be "sample" or "ai".')
 
 # Stop at startup (with a clear message) instead of failing on every check later.
-if CHECKER_MODE == "ai" and not QWEN_API_KEY:
+if CHECKER_MODE == "ai" and not GEMINI_API_KEY:
     raise RuntimeError(
-        "CHECKER_MODE=ai but QWEN_API_KEY is empty. Put your Gemini API key in the .env file "
+        "CHECKER_MODE=ai but GEMINI_API_KEY is empty. Put your Gemini API key in the .env file "
         "next to the app/ folder (the one with DB_HOST), not in app/routers/.env."
     )
